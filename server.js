@@ -1,31 +1,26 @@
 const express = require('express');
 const cors = require('cors');
 const bcrypt = require('bcryptjs');
-const Database = require('better-sqlite3');
+const fs = require('fs');
 const path = require('path');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
+const DB_FILE = path.join(__dirname, 'users.json');
 
 // Middleware
 app.use(cors());
 app.use(express.json());
 
-// Database
-const db = new Database(path.join(__dirname, 'cinepop.db'));
+// Load/Save users
+function getUsers() {
+  if (!fs.existsSync(DB_FILE)) return [];
+  return JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
+}
 
-// Create tables
-db.exec(`
-  CREATE TABLE IF NOT EXISTS users (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL,
-    email TEXT UNIQUE NOT NULL,
-    password TEXT NOT NULL,
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-  )
-`);
-
-// Routes
+function saveUsers(users) {
+  fs.writeFileSync(DB_FILE, JSON.stringify(users, null, 2));
+}
 
 // Health check (pour UptimeRobot)
 app.get('/', (req, res) => {
@@ -41,21 +36,20 @@ app.post('/api/register', async (req, res) => {
       return res.status(400).json({ error: 'Tous les champs sont requis' });
     }
 
-    // Check if email exists
-    const existing = db.prepare('SELECT id FROM users WHERE email = ?').get(email);
-    if (existing) {
+    const users = getUsers();
+
+    if (users.find(u => u.email === email)) {
       return res.status(400).json({ error: 'Cet email est deja utilise' });
     }
 
-    // Hash password
     const hashedPassword = await bcrypt.hash(password, 10);
+    const newUser = { id: Date.now(), name, email, password: hashedPassword };
+    users.push(newUser);
+    saveUsers(users);
 
-    // Insert user
-    const result = db.prepare('INSERT INTO users (name, email, password) VALUES (?, ?, ?)').run(name, email, hashedPassword);
-
-    res.status(201).json({ 
-      success: true, 
-      user: { id: result.lastInsertRowid, name, email } 
+    res.status(201).json({
+      success: true,
+      user: { id: newUser.id, name, email }
     });
   } catch (err) {
     res.status(500).json({ error: 'Erreur serveur' });
@@ -71,28 +65,27 @@ app.post('/api/login', async (req, res) => {
       return res.status(400).json({ error: 'Email et mot de passe requis' });
     }
 
-    // Find user
-    const user = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
+    const users = getUsers();
+    const user = users.find(u => u.email === email);
+
     if (!user) {
       return res.status(401).json({ error: 'Email ou mot de passe incorrect' });
     }
 
-    // Check password
     const valid = await bcrypt.compare(password, user.password);
     if (!valid) {
       return res.status(401).json({ error: 'Email ou mot de passe incorrect' });
     }
 
-    res.json({ 
-      success: true, 
-      user: { id: user.id, name: user.name, email: user.email } 
+    res.json({
+      success: true,
+      user: { id: user.id, name: user.name, email: user.email }
     });
   } catch (err) {
     res.status(500).json({ error: 'Erreur serveur' });
   }
 });
 
-// Start server
 app.listen(PORT, () => {
   console.log(`Cinepop API running on port ${PORT}`);
 });
